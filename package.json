@@ -1,0 +1,9 @@
+{
+  "name": "hr-payroll-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Track employee pay, payroll runs and pay-period status.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22" }
+}

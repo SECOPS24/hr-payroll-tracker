@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HR Payroll Tracker</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#6b7685; --line:#e3e7ed; --accent:#2457d6; --ok:#1a7f4b; --warn:#b26a00; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:14px 24px; display:flex; align-items:center; gap:24px; }
+  header h1 { font-size:17px; margin:0; }
+  nav button { background:none; border:0; padding:8px 12px; font:inherit; color:var(--mute); cursor:pointer; border-radius:6px; }
+  nav button.on { color:var(--accent); background:#eaf0fd; font-weight:600; }
+  main { max-width:1000px; margin:24px auto; padding:0 24px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card small { color:var(--mute); display:block; }
+  .card b { font-size:22px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:8px; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+  td.r, th.r { text-align:right; font-variant-numeric:tabular-nums; }
+  input,select { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:6px; }
+  input.n { width:90px; text-align:right; }
+  button.b { font:inherit; padding:7px 14px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.b.ghost { background:#fff; color:var(--accent); }
+  button.link { background:none; border:0; color:var(--accent); cursor:pointer; font:inherit; padding:0; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .pill { padding:2px 9px; border-radius:99px; font-size:12px; font-weight:600; }
+  .draft { background:#fff3dc; color:var(--warn); } .approved { background:#e6eefc; color:var(--accent); } .paid { background:#e1f4ea; color:var(--ok); }
+  .err { color:#b3261e; margin:6px 0; min-height:18px; }
+  .muted { color:var(--mute); }
+</style>
+</head>
+<body>
+<header>
+  <h1>HR Payroll Tracker</h1>
+  <nav>
+    <button data-v="dash" class="on">Dashboard</button>
+    <button data-v="emp">Employees</button>
+    <button data-v="runs">Payroll runs</button>
+  </nav>
+</header>
+<main id="app"></main>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const fmt = (n) => Number(n).toLocaleString(undefined, { style: 'currency', currency: 'USD' });
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+async function api(path, method = 'GET', body) {
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Request failed');
+  return j;
+}
+const app = $('#app');
+let view = 'dash', openRun = null;
+
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.remove('on'));
+  b.classList.add('on'); view = b.dataset.v; openRun = null; render();
+});
+
+async function render() {
+  if (view === 'dash') return dash();
+  if (view === 'emp') return employees();
+  return openRun ? runDetail(openRun) : runs();
+}
+
+async function dash() {
+  const s = await api('/api/summary');
+  app.innerHTML = `<div class="cards">
+    <div class="card"><small>Active employees</small><b>${s.activeEmployees}</b></div>
+    <div class="card"><small>Monthly base cost</small><b>${fmt(s.monthlyBaseCost)}</b></div>
+    <div class="card"><small>Open payroll runs</small><b>${s.openRuns}</b></div>
+    <div class="card"><small>Total paid</small><b>${fmt(s.totalPaidYtd)}</b></div></div>
+    <div class="panel muted">Add employees, then create a monthly payroll run. Adjust overtime, bonus and deductions while the run is a draft, approve it, then mark it paid.</div>`;
+}
+
+async function employees() {
+  const list = await api('/api/employees');
+  app.innerHTML = `<div class="panel"><form id="f" class="row">
+    <input name="name" placeholder="Name" required>
+    <input name="department" placeholder="Department">
+    <input name="title" placeholder="Job title">
+    <input name="annualSalary" type="number" min="1" step="0.01" placeholder="Annual salary" required>
+    <button class="b">Add employee</button></form><div class="err" id="err"></div></div>
+    <div class="panel"><table><thead><tr><th>Name</th><th>Department</th><th>Title</th><th class="r">Annual</th><th class="r">Monthly</th><th></th></tr></thead><tbody>
+    ${list.map((e) => `<tr style="${e.active ? '' : 'opacity:.5'}"><td>${esc(e.name)}</td><td>${esc(e.department)}</td><td>${esc(e.title)}</td>
+      <td class="r">${fmt(e.annualSalary)}</td><td class="r">${fmt(e.annualSalary / 12)}</td>
+      <td>${e.active ? `<button class="link" data-d="${e.id}">Deactivate</button>` : 'Inactive'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No employees yet.</td></tr>'}
+    </tbody></table></div>`;
+  $('#f').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target));
+    try { await api('/api/employees', 'POST', d); employees(); } catch (e) { $('#err').textContent = e.message; }
+  };
+  app.querySelectorAll('[data-d]').forEach((b) => b.onclick = async () => { await api('/api/employees/' + b.dataset.d, 'DELETE'); employees(); });
+}
+
+async function runs() {
+  const list = await api('/api/runs');
+  const now = new Date(); const def = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  app.innerHTML = `<div class="panel"><form id="f" class="row"><input name="period" value="${def}" pattern="\\d{4}-\\d{2}" title="YYYY-MM" required>
+    <button class="b">Create payroll run</button></form><div class="err" id="err"></div></div>
+    <div class="panel"><table><thead><tr><th>Period</th><th>Status</th><th class="r">Employees</th><th class="r">Net total</th><th></th></tr></thead><tbody>
+    ${list.map((r) => `<tr><td>${esc(r.period)}</td><td><span class="pill ${r.status}">${r.status}</span></td><td class="r">${r.headcount}</td><td class="r">${fmt(r.total)}</td>
+      <td><button class="link" data-o="${r.id}">Open</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No payroll runs yet.</td></tr>'}
+    </tbody></table></div>`;
+  $('#f').onsubmit = async (ev) => {
+    ev.preventDefault();
+    try { const r = await api('/api/runs', 'POST', Object.fromEntries(new FormData(ev.target))); openRun = r.id; render(); } catch (e) { $('#err').textContent = e.message; }
+  };
+  app.querySelectorAll('[data-o]').forEach((b) => b.onclick = () => { openRun = b.dataset.o; render(); });
+}
+
+async function runDetail(rid) {
+  const r = await api('/api/runs/' + rid);
+  const edit = r.status === 'draft';
+  const cell = (e, k) => edit ? `<input class="n" type="number" min="0" step="0.01" value="${e[k]}" data-e="${e.employeeId}" data-k="${k}">` : fmt(e[k]);
+  app.innerHTML = `<div class="panel row"><button class="b ghost" id="back">← Runs</button><h2 style="margin:0 8px">${esc(r.period)}</h2>
+    <span class="pill ${r.status}">${r.status}</span><span style="flex:1"></span><b id="tot">${fmt(r.total)}</b>
+    ${r.status !== 'paid' ? `<button class="b" id="adv">${r.status === 'draft' ? 'Approve run' : 'Mark as paid'}</button>` : ''}</div>
+    <div class="err" id="err"></div>
+    <div class="panel"><table><thead><tr><th>Employee</th><th>Dept</th><th class="r">Base</th><th class="r">Overtime</th><th class="r">Bonus</th><th class="r">Deductions</th><th class="r">Net pay</th></tr></thead><tbody>
+    ${r.entries.map((e) => `<tr><td>${esc(e.name)}</td><td>${esc(e.department)}</td><td class="r">${fmt(e.base)}</td>
+      <td class="r">${cell(e, 'overtime')}</td><td class="r">${cell(e, 'bonus')}</td><td class="r">${cell(e, 'deductions')}</td>
+      <td class="r" id="net-${e.employeeId}">${fmt(e.net)}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#back').onclick = () => { openRun = null; render(); };
+  const adv = $('#adv');
+  if (adv) adv.onclick = async () => { try { await api(`/api/runs/${rid}/status`, 'POST'); runDetail(rid); } catch (e) { $('#err').textContent = e.message; } };
+  app.querySelectorAll('input[data-e]').forEach((i) => i.onchange = async () => {
+    try {
+      const en = await api(`/api/runs/${rid}/entries/${i.dataset.e}`, 'PUT', { [i.dataset.k]: i.value });
+      $('#net-' + i.dataset.e).textContent = fmt(en.net);
+      $('#tot').textContent = fmt((await api('/api/runs/' + rid)).total);
+      $('#err').textContent = '';
+    } catch (e) { $('#err').textContent = e.message; }
+  });
+}
+render();
+</script>
+</body>
+</html>
